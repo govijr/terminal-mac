@@ -30,6 +30,11 @@ enum VirtualMachines {
         config.keyboards = [VZUSBKeyboardConfiguration()]
         config.pointingDevices = [VZUSBScreenCoordinatePointingDeviceConfiguration()]
         config.entropyDevices = [VZVirtioEntropyDeviceConfiguration()]
+        let audioOutput = VZVirtioSoundDeviceOutputStreamConfiguration()
+        audioOutput.sink = VZHostAudioOutputStreamSink()
+        let sound = VZVirtioSoundDeviceConfiguration()
+        sound.streams = [audioOutput]
+        config.audioDevices = [sound]
         if machine.network {
             let network = VZVirtioNetworkDeviceConfiguration()
             if let userNetwork {
