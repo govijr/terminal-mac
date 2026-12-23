@@ -20,6 +20,13 @@ public struct TerminalInput {
                     if flushEscape { bytes.removeFirst(); events.append(.key("escape")) }
                     break
                 }
+                if bytes[1] == 79 {
+                    if bytes.count == 2 && !flushEscape { break }
+                    let keys: [UInt8: String] = [65: "up", 66: "down", 67: "right", 68: "left", 72: "home", 70: "end"]
+                    if bytes.count >= 3, let key = keys[bytes[2]] {
+                        bytes.removeFirst(3); events.append(.key(key)); continue
+                    }
+                }
                 if bytes[1] == 91 {
                     guard let end = bytes.indices.dropFirst(2).first(where: { (64...126).contains(bytes[$0]) }) else {
                         if bytes.count > 128 { bytes.removeAll() }
