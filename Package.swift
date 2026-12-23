@@ -6,6 +6,7 @@ let package = Package(
     platforms: [.macOS(.v14)],
     products: [.executable(name: "terminal-mac", targets: ["TerminalMac"])],
     targets: [
+        .testTarget(name: "DesktopRendererTests", dependencies: ["TerminalMac", "TerminalUI", "CPhoneShim"]),
         .target(name: "TerminalMacCore"),
         .target(name: "CPhoneShim"),
         .target(name: "TerminalUI", dependencies: ["CPhoneShim"]),

@@ -6,5 +6,7 @@
 /// Returns an open descriptor, or -1. Swift cannot call the variadic shm_open directly.
 int tp_shm_create(const char *name, size_t size);
 int tp_shm_unlink(const char *name);
+/// Returns zero only when the object is absent (ENOENT); other errors retain ownership bookkeeping.
+int tp_shm_exists(const char *name);
 
 #endif

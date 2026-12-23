@@ -224,6 +224,8 @@ swift test --disable-sandbox --scratch-path /tmp/terminal-mac-build \
   --config-path /tmp/terminal-mac-config --security-path /tmp/terminal-mac-security
 ```
 
+Shared-memory frame transfers stay available until the terminal reads them. During normal inline-viewer shutdown, it also reclaims any of its own transfer objects that the terminal did not consume; it does not remove unrelated shared-memory objects.
+
 Tests cover mailbox round trips, expiry and cleanup, file-boundary defenses, name/option and shared-folder validation, older `machine.json` decoding, fragmented UTF-8 and terminal input sequences. These are automated protocol checks, not evidence that a guest was installed, booted, granted permissions, or controlled successfully. See [docs/VALIDATION.md](docs/VALIDATION.md) for recorded results and the live checklist.
 
 References: [terminal-browser](https://terminal-browser.com/), [Apple's macOS virtualization sample](https://developer.apple.com/documentation/virtualization/running-macos-in-a-virtual-machine-on-apple-silicon), [VZVirtualMachineView](https://developer.apple.com/documentation/virtualization/vzvirtualmachineview), [ScreenCaptureKit](https://developer.apple.com/documentation/screencapturekit).
