@@ -7,6 +7,7 @@ import Darwin
 /// (`exit` after guest shutdown, `stop --force`, errors); gvproxy removes its own socket and PID file.
 private nonisolated(unsafe) var gvproxyPID: pid_t = 0
 private nonisolated(unsafe) var vmSocketPath: UnsafeMutablePointer<CChar>?
+private nonisolated(unsafe) var vmSocketDirectoryPath: UnsafeMutablePointer<CChar>?
 
 /// User-space networking: a bundled gvproxy (containers/gvisor-tap-vsock) does DHCP, DNS and NAT for the guest in user
 /// space, with DNS resolved by the host's own resolver. macOS's shared-networking DNS relay at the NAT gateway stops
@@ -20,6 +21,7 @@ final class UserNetwork {
     let attachment: VZFileHandleNetworkDeviceAttachment
     private let process: Process
     private let sockets: [URL]
+    private let temporarySocketDirectory: URL?
 
     /// gvproxy ships next to the host executable inside TerminalMac.app.
     static func executable(near executableURL: URL) -> URL {
@@ -30,14 +32,23 @@ final class UserNetwork {
     }
     static let missing = "User-space networking needs the bundled gvproxy. Run scripts/fetch-gvproxy.sh then scripts/build.sh, or use NAT: terminal-mac network NAME --nat"
 
-    init(directory: URL, executable: URL) throws {
+    init(directory: URL, executable: URL, temporaryRoot: URL = FileManager.default.temporaryDirectory) throws {
         guard FileManager.default.isExecutableFile(atPath: executable.path) else { throw Failure(Self.missing) }
         let pidFile = directory.appendingPathComponent("gvproxy.pid")
         Self.stopStale(pidFile: pidFile)
-        let socketDirectory = try Self.socketDirectory(for: directory)
+        let socketDirectory = try Self.socketDirectory(for: directory, temporaryRoot: temporaryRoot)
         let remote = socketDirectory.appendingPathComponent("gvproxy.sock")
         let local = socketDirectory.appendingPathComponent("vm.sock")
         sockets = [remote, local]
+        let temporaryDirectory = socketDirectory == directory ? nil : socketDirectory
+        temporarySocketDirectory = temporaryDirectory
+        var attached = false
+        defer {
+            if !attached, let temporaryDirectory {
+                unlink(remote.path); unlink(local.path)
+                rmdir(temporaryDirectory.path)
+            }
+        }
         unlink(remote.path); unlink(local.path)
         process = Process()
         process.executableURL = executable
@@ -59,17 +70,30 @@ final class UserNetwork {
         } catch { process.terminate(); throw error }
         gvproxyPID = process.processIdentifier
         vmSocketPath = strdup(local.path)
+        if let temporaryDirectory { vmSocketDirectoryPath = strdup(temporaryDirectory.path) }
         atexit {
             if gvproxyPID > 0 { kill(gvproxyPID, SIGTERM) }
             if let vmSocketPath { unlink(vmSocketPath) }
+            if let vmSocketDirectoryPath {
+                let directory = open(vmSocketDirectoryPath, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+                if directory >= 0 {
+                    unlinkat(directory, "gvproxy.sock", 0); unlinkat(directory, "vm.sock", 0)
+                    close(directory)
+                }
+                rmdir(vmSocketDirectoryPath)
+            }
         }
+        attached = true
     }
     deinit {
         if process.isRunning { process.terminate() }
         gvproxyPID = 0
         for socket in sockets { unlink(socket.path) }
+        if let temporarySocketDirectory { rmdir(temporarySocketDirectory.path) }
         if let vmSocketPath { free(vmSocketPath) }
         vmSocketPath = nil
+        if let vmSocketDirectoryPath { free(vmSocketDirectoryPath) }
+        vmSocketDirectoryPath = nil
     }
     /// A runtime killed outright leaves its gvproxy behind, holding the socket; the next boot replaces it.
     private static func stopStale(pidFile: URL) {
@@ -80,12 +104,22 @@ final class UserNetwork {
         for _ in 0..<40 where kill(pid, 0) == 0 { usleep(50_000) }
         try? FileManager.default.removeItem(at: pidFile)
     }
-    /// Unix socket paths are limited to 103 bytes; long data directories fall back to the user's private temporary directory.
-    private static func socketDirectory(for directory: URL) throws -> URL {
-        if directory.appendingPathComponent("gvproxy.sock").path.utf8.count < 100 { return directory }
-        let fallback = FileManager.default.temporaryDirectory.appendingPathComponent("terminal-mac-\(directory.lastPathComponent)", isDirectory: true)
-        try FileManager.default.createDirectory(at: fallback, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
-        return fallback
+    /// Keep both socket paths within sockaddr_un, including their UTF-8 encoding and terminating NUL.
+    /// A short private directory is unique to this launch, even when different data roots use the same VM name.
+    static func socketDirectory(for directory: URL, temporaryRoot: URL = FileManager.default.temporaryDirectory) throws -> URL {
+        let capacity = MemoryLayout.size(ofValue: sockaddr_un().sun_path)
+        func fits(_ directory: URL) -> Bool {
+            ["gvproxy.sock", "vm.sock"].allSatisfy { directory.appendingPathComponent($0).path.utf8.count < capacity }
+        }
+        if fits(directory) { return directory }
+        var template = Array(temporaryRoot.appendingPathComponent("tmac-XXXXXX").path.utf8CString)
+        guard fits(URL(fileURLWithPath: String(cString: template))) else {
+            throw Failure("The temporary directory is too long for the guest network sockets")
+        }
+        guard let path = mkdtemp(&template) else {
+            throw Failure("Cannot create the guest network socket directory: \(String(cString: strerror(errno)))")
+        }
+        return URL(fileURLWithPath: String(cString: path), isDirectory: true)
     }
     /// A datagram socket bound to `local` and connected to gvproxy's listener, the way vfkit connects: each
     /// datagram is one Ethernet frame. Virtualization requires exactly this kind of socket.
@@ -100,14 +134,14 @@ final class UserNetwork {
             }
             return address
         }
+        var localAddress = try address(local)
+        var remoteAddress = try address(remote)
         let fd = socket(AF_UNIX, SOCK_DGRAM, 0)
         guard fd >= 0 else { throw Failure("Cannot create the guest network socket") }
         let length = socklen_t(MemoryLayout<sockaddr_un>.size)
-        var localAddress = try address(local)
         guard withUnsafePointer(to: &localAddress, { $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { bind(fd, $0, length) } }) == 0 else {
             let reason = String(cString: strerror(errno)); close(fd); throw Failure("Cannot bind \(local): \(reason)")
         }
-        var remoteAddress = try address(remote)
         guard withUnsafePointer(to: &remoteAddress, { $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { Darwin.connect(fd, $0, length) } }) == 0 else {
             let reason = String(cString: strerror(errno)); close(fd); throw Failure("Cannot connect to gvproxy: \(reason)")
         }

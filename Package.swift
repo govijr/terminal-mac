@@ -12,7 +12,8 @@ let package = Package(
         .executableTarget(name: "TerminalMac", dependencies: ["TerminalMacCore", "TerminalUI", "CPhoneShim"],
             linkerSettings: [.linkedFramework("Virtualization"), .linkedFramework("AppKit"),
                              .linkedFramework("ScreenCaptureKit"), .linkedFramework("ApplicationServices"), .linkedFramework("ServiceManagement"), .linkedFramework("CoreMedia")]),
-        .testTarget(name: "TerminalMacCoreTests", dependencies: ["TerminalMacCore", "TerminalUI"])
+        .testTarget(name: "TerminalMacCoreTests", dependencies: ["TerminalMacCore", "TerminalUI"]),
+        .testTarget(name: "UserNetworkTests", dependencies: ["TerminalMac", "TerminalMacCore"])
     ],
     swiftLanguageModes: [.v5]
 )

@@ -188,6 +188,8 @@ scripts/build.sh                                      # bundles it into Terminal
 
 In user mode the guest is 192.168.127.2 with gateway and DNS at 192.168.127.1; the host answers at 192.168.127.254 (`host.containers.internal`). gvproxy runs as a child of the VM's background process, logs to `runtime.log` and exits with it. `terminal-mac doctor` reports whether gvproxy is bundled; `status` reports the mode in use.
 
+User-mode socket paths must fit macOS's Unix-socket path limit. Long data paths and VM names use a short, per-launch private directory under the system temporary directory. Normal shutdown and failed startup remove that directory when empty; abrupt process termination can leave it for the system's temporary-directory cleanup. A temporary-directory path that itself cannot fit is rejected before gvproxy starts.
+
 ### Sharing a host folder
 
 To get apps and files into the guest, share one host folder read-only. It is off by default.
