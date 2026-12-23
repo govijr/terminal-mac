@@ -11,6 +11,19 @@ prefix="$work/prefix with spaces"
 bash "$installer" --prefix "$prefix"
 bash "$installer" --prefix "$prefix"
 launcher="$prefix/bin/terminal-mac"
+# Equivalent prefix spellings must reinstall, including links written by older installers.
+bash "$installer" --prefix "$prefix/"
+bash "$installer" --prefix "$prefix////"
+existing="$(readlink "$launcher")"
+installed_prefix="${existing%/lib/terminal-mac/*}"
+legacy_target="$installed_prefix//lib/terminal-mac/${existing#"$installed_prefix/lib/terminal-mac/"}"
+ln -s "$legacy_target" "$prefix/bin/legacy-launcher"
+mv -f "$prefix/bin/legacy-launcher" "$launcher"
+[[ -x "$launcher" ]] || { echo 'Legacy launcher fixture does not resolve to the installed executable.' >&2; exit 1; }
+bash "$installer" --prefix "$prefix"
+trailing="$work/trailing prefix"
+bash "$installer" --prefix "$trailing/"
+bash "$installer" --prefix "$trailing"
 # The version must come from the installed bundle, not a fallback.
 expected="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$(dirname "$installer")/TerminalMac.app/Contents/Info.plist")"
 [[ "$("$launcher" --version)" == "terminal-mac $expected" ]] || { echo "Version mismatch: $("$launcher" --version), expected $expected" >&2; exit 1; }
