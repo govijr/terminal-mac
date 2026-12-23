@@ -48,8 +48,11 @@ final class DesktopRenderer: @unchecked Sendable {
     // Only touched on `queue`.
     private var imageID = 0, sequence = 0
     private var last: CGImage?
+    // Only successful transfers still awaiting the receiver's unlink; pruned on the render queue.
+    private var sharedMemoryNames: [String] = []
 
     init(writer: TerminalWriter, transport: DesktopTransport) { self.writer = writer; self.transport = transport }
+    deinit { releaseSharedMemory() }
 
     var currentStats: Stats { lock.withLock { stats } }
     var currentTransport: DesktopTransport { lock.withLock { transport } }
@@ -67,8 +70,13 @@ final class DesktopRenderer: @unchecked Sendable {
     func redraw() { schedule { self.force = true } }
     /// Removes both double-buffered images. Call before leaving the alternate screen.
     func clear() -> String {
-        queue.sync {}
+        queue.sync { releaseSharedMemory() }
         return currentTransport == .iterm ? "" : "\u{1b}_Ga=d,d=I,i=2,q=2;\u{1b}\\\u{1b}_Ga=d,d=I,i=3,q=2;\u{1b}\\"
+    }
+
+    private func releaseSharedMemory() {
+        for name in sharedMemoryNames { _ = tp_shm_unlink(name) }
+        sharedMemoryNames.removeAll()
     }
 
     private func schedule(_ change: @escaping () -> Void) {
@@ -151,6 +159,9 @@ final class DesktopRenderer: @unchecked Sendable {
             defer { munmap(memory, size) }
             guard let context = context(placement, data: memory) else { tp_shm_unlink(name); return nil }
             compose(image, placement: placement, into: context)
+            // Receivers normally unlink after reading. Retain only unconsumed names for end-of-view cleanup.
+            sharedMemoryNames.removeAll { tp_shm_exists($0) == 0 }
+            sharedMemoryNames.append(name)
             imageID = next
             // The terminal reads and unlinks the object.
             return "\u{1b}_Ga=T,f=32,t=s,s=\(placement.canvasWidth),v=\(placement.canvasHeight),S=\(size),i=\(next),q=2,C=1,\(box);\(Data(name.utf8).base64EncodedString())\u{1b}\\" + replace
